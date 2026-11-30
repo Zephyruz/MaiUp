@@ -11,8 +11,13 @@ void (async () => {
   const DIFFICULTIES = ['basic', 'advanced', 'expert', 'master', 'remaster'];
   const DETAIL_CONCURRENCY = 3;
   const MAX_DETAIL_REQUESTS = 180;
+  const preopenedHandoffWindow = globalThis.__MAIUP_HANDOFF_WINDOW__;
+  delete globalThis.__MAIUP_HANDOFF_WINDOW__;
 
   if (location.hostname !== EXPECTED_HOST) {
+    if (preopenedHandoffWindow && !preopenedHandoffWindow.closed) {
+      preopenedHandoffWindow.close();
+    }
     alert(
       'MaiUp exporter: open the International maimai DX NET Song Scores page first.',
     );
@@ -26,10 +31,11 @@ void (async () => {
       const url = new URL(
         typeof configured === 'string' ? configured : DEFAULT_MAIUP_ORIGIN,
       );
-      if (
-        url.protocol !== 'http:' ||
-        !['localhost', '127.0.0.1'].includes(url.hostname)
-      ) {
+      const isLocalOrigin =
+        url.protocol === 'http:' &&
+        ['localhost', '127.0.0.1'].includes(url.hostname);
+      const isHostedOrigin = url.protocol === 'https:';
+      if (!isLocalOrigin && !isHostedOrigin) {
         return DEFAULT_MAIUP_ORIGIN;
       }
       return url.origin;
@@ -42,11 +48,15 @@ void (async () => {
   const handoffId =
     globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const handoffWindow = window.open(
-    `${maiupOrigin}/dxnet-import#${encodeURIComponent(handoffId)}`,
-    '_blank',
-    'popup,width=560,height=720',
-  );
+  const handoffUrl = `${maiupOrigin}/dxnet-import#${encodeURIComponent(handoffId)}`;
+  const canReuseHandoffWindow =
+    preopenedHandoffWindow && !preopenedHandoffWindow.closed;
+  const handoffWindow = canReuseHandoffWindow
+    ? preopenedHandoffWindow
+    : window.open(handoffUrl, '_blank', 'popup,width=560,height=720');
+  if (canReuseHandoffWindow) {
+    handoffWindow.location.replace(handoffUrl);
+  }
   let handoffReady = false;
   let resolveHandoffReady;
   let resolveHandoffResult;
@@ -139,7 +149,7 @@ void (async () => {
     if (!ready || handoffWindow.closed) {
       return {
         ok: false,
-        message: 'MaiUp did not become ready on localhost.',
+        message: 'MaiUp did not become ready.',
       };
     }
     handoffWindow.postMessage(

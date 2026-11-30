@@ -1,4 +1,5 @@
 from io import BytesIO
+from threading import Event
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -9,6 +10,29 @@ from app.main import app
 def test_health() -> None:
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_health_is_available_while_catalog_sync_runs(monkeypatch) -> None:
+    from app import main
+    from app.jobs import sync_catalog as sync_catalog_job
+
+    started = Event()
+    release = Event()
+
+    async def blocked_sync() -> None:
+        started.set()
+        release.wait(timeout=2)
+
+    monkeypatch.setenv("MAIUP_SYNC_CATALOG_ON_START", "true")
+    monkeypatch.setattr(main, "catalog_status", lambda _: {"ready": False})
+    monkeypatch.setattr(sync_catalog_job, "sync_catalog", blocked_sync)
+
+    with TestClient(app) as client:
+        assert started.wait(timeout=1)
+        try:
+            assert client.get("/health").json() == {"status": "ok"}
+        finally:
+            release.set()
 
 
 def test_rating_endpoint_uses_decimal_boundaries() -> None:
