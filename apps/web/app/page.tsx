@@ -104,6 +104,12 @@ export default function Home() {
     null,
   );
   const [bookmarklet, setBookmarklet] = useState<string | null>(null);
+  const [chromeBookmarklet, setChromeBookmarklet] = useState<string | null>(
+    null,
+  );
+  const [manualBookmarklet, setManualBookmarklet] = useState<string | null>(
+    null,
+  );
   const [showManualBookmarklet, setShowManualBookmarklet] = useState(false);
   const [authState, setAuthState] = useState<'loading' | 'required' | 'ready'>(
     'loading',
@@ -157,12 +163,13 @@ export default function Home() {
     }
   }
 
-  function copyBookmarklet() {
-    if (!bookmarklet) {
+  function copyBookmarklet(value: string | null, successMessage: string) {
+    if (!value) {
       setBookmarkletMessage('自动导入书签仍在准备，请稍等后再试。');
       return;
     }
     setShowManualBookmarklet(false);
+    setManualBookmarklet(value);
     if (!navigator.clipboard?.writeText) {
       setShowManualBookmarklet(true);
       setBookmarkletMessage('浏览器不支持自动复制，请使用下方的手动复制。');
@@ -170,11 +177,9 @@ export default function Home() {
     }
 
     // Safari requires this call to happen directly inside the click gesture.
-    void navigator.clipboard.writeText(bookmarklet).then(
+    void navigator.clipboard.writeText(value).then(
       () => {
-        setBookmarkletMessage(
-          '已复制自动导入书签。保存后，在已登录的 DX NET 页面点击一次。',
-        );
+        setBookmarkletMessage(successMessage);
       },
       () => {
         setShowManualBookmarklet(true);
@@ -281,6 +286,10 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
+    const importOrigin = window.location.origin;
+    const chromeLoader = `javascript:(()=>{const o=${JSON.stringify(
+      importOrigin,
+    )},w=window.open('about:blank','_blank');globalThis.__MAIUP_IMPORT_ORIGIN__=o;globalThis.__MAIUP_HANDOFF_WINDOW__=w;const s=document.createElement('script');s.src=o+'/maiup-dxnet-export.js?v='+Date.now();s.onerror=()=>{if(w&&!w.closed)w.close();delete globalThis.__MAIUP_HANDOFF_WINDOW__;alert('MaiUp loader failed. Please try again or use JSON import.')};document.documentElement.appendChild(s)})()`;
     fetch('/maiup-dxnet-export.js', { cache: 'no-store' })
       .then((response) => {
         if (!response.ok) throw new Error('无法加载自动导入脚本');
@@ -288,9 +297,8 @@ export default function Home() {
       })
       .then((source) => {
         if (cancelled) return;
-        const configuredSource = `globalThis.__MAIUP_IMPORT_ORIGIN__=${JSON.stringify(
-          window.location.origin,
-        )};${source}`;
+        setChromeBookmarklet(chromeLoader);
+        const configuredSource = `globalThis.__MAIUP_IMPORT_ORIGIN__=${JSON.stringify(importOrigin)};${source}`;
         setBookmarklet(`javascript:${configuredSource.replace(/\r?\n/g, ' ')}`);
       })
       .catch((error: unknown) => {
@@ -687,12 +695,34 @@ export default function Home() {
                       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
                         <Button
                           type="button"
-                          disabled={!bookmarklet}
-                          onClick={copyBookmarklet}
+                          disabled={!chromeBookmarklet}
+                          onClick={() =>
+                            copyBookmarklet(
+                              chromeBookmarklet,
+                              '已复制 iPhone Chrome 短书签。保存为“MaiUp Chrome”，然后在 DX NET 页面通过地址栏搜索这个名称运行。',
+                            )
+                          }
                           className="min-h-11 gap-2 rounded-xl bg-fuchsia-300 text-slate-950 hover:bg-fuchsia-200"
                         >
                           <Sparkles className="size-4" />
-                          {bookmarklet ? '复制自动导入书签' : '正在准备书签…'}
+                          {chromeBookmarklet
+                            ? '复制 iPhone Chrome 书签'
+                            : '正在准备书签…'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={!bookmarklet}
+                          onClick={() =>
+                            copyBookmarklet(
+                              bookmarklet,
+                              '已复制 Safari 书签。保存后，在已登录的 DX NET 页面从书签列表运行。',
+                            )
+                          }
+                          className="min-h-11 gap-2 rounded-xl border-fuchsia-200/20 bg-fuchsia-300/5 text-fuchsia-100 hover:bg-fuchsia-300/10"
+                        >
+                          <Sparkles className="size-4" />
+                          {bookmarklet ? '复制 Safari 书签' : '正在准备书签…'}
                         </Button>
                         <Button
                           type="button"
@@ -729,14 +759,14 @@ export default function Home() {
                             '到已登录的 DX NET 页面运行书签；失败时可上传导出的 JSON。'}
                         </p>
                       </div>
-                      {showManualBookmarklet && bookmarklet && (
+                      {showManualBookmarklet && manualBookmarklet && (
                         <div className="mt-4 min-w-0 rounded-2xl border border-amber-200/20 bg-amber-300/5 p-4">
                           <p className="text-xs leading-5 text-amber-100">
                             点按下方文本框，选择“全选”再“复制”，然后把整段内容粘贴到浏览器书签的网址栏。
                           </p>
                           <textarea
                             readOnly
-                            value={bookmarklet}
+                            value={manualBookmarklet}
                             aria-label="MaiUp 自动导入书签代码"
                             onFocus={(event) => event.currentTarget.select()}
                             onClick={(event) => event.currentTarget.select()}
@@ -749,12 +779,17 @@ export default function Home() {
                           从 DX NET 导出
                         </p>
                         <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                          将脚本保存成书签。在已登录的 International DX NET
-                          页面点击一次，它会先打开 MaiUp，再读取全部 5
-                          个难度、官网 B35/B15
-                          和相关谱面的最后游玩时间，自动导入并跳转分析。若弹窗、本机服务或通信失败，会自动下载
-                          JSON；账号凭据不会离开 DX
-                          NET，日期读取可能需要几十秒。
+                          iPhone Chrome：把短书签保存为“MaiUp
+                          Chrome”。回到已登录的 DX NET 页面，点地址栏并输入
+                          MaiUp
+                          Chrome，再点击带星标的书签建议；不要从普通书签列表直接打开。
+                        </p>
+                        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                          Safari：保存 Safari 书签后，在已登录的 DX NET
+                          页面从书签列表运行。导入程序会读取全部 5 个难度、官网
+                          B35/B15
+                          和相关谱面的最后游玩时间；若弹窗或通信失败，会下载
+                          JSON 供手动导入。账号凭据不会离开 DX NET。
                         </p>
                       </div>
                       {scoreImportResult && (
